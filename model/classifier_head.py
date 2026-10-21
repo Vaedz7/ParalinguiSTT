@@ -1,13 +1,3 @@
-"""
-Layer 2: a small classifier head on top of the frozen fine-tuned Whisper
-encoder, trained to detect non-verbal events and utterance-level emotion
-directly from audio — a supervised classification problem, not generation.
-A tag from this path can never be a decoder hallucination, because the
-decoder never produced it; the worst failure mode is an ordinary classifier
-false positive (see the Tag Reliability comparison in the project spec).
-
-    python -m model.classifier_head --train --subsample
-"""
 from __future__ import annotations
 
 import argparse
@@ -20,12 +10,6 @@ from data.tag_schema import EMOTION_TAGS, NONVERBAL_TAGS_NO_DURATION
 
 
 class ParalinguisticClassifierHead:
-    """2-layer MLP applied independently to each fixed-length encoder-hidden
-    window, predicting the presence of each non-verbal category (multi-label,
-    per window) plus a separate utterance-level emotion head (single-label,
-    pooled over all windows).
-    """
-
     def __init__(self, hidden_size: int, num_nonverbal: int, num_emotion: int):
         import torch.nn as nn
 
@@ -49,11 +33,6 @@ class ParalinguisticClassifierHead:
         return list(self.nonverbal_head.parameters()) + list(self.emotion_head.parameters())
 
     def forward(self, windowed_hidden_states):
-        """windowed_hidden_states: (batch, num_windows, hidden_size), mean-pooled
-        per window from the encoder. Returns (nonverbal_logits, emotion_logits)
-        where nonverbal_logits is (batch, num_windows, num_nonverbal) and
-        emotion_logits is (batch, num_emotion), pooled over windows.
-        """
         import torch
 
         nonverbal_logits = self.nonverbal_head(windowed_hidden_states)
@@ -73,9 +52,6 @@ class ParalinguisticClassifierHead:
 
 
 def window_encoder_hidden_states(hidden_states, window_seconds: float, frames_per_second: float):
-    """Mean-pools the encoder's per-frame hidden states into fixed-length
-    windows. hidden_states: (num_frames, hidden_size).
-    """
     import torch
 
     window_frames = max(1, int(round(window_seconds * frames_per_second)))
@@ -87,13 +63,6 @@ def window_encoder_hidden_states(hidden_states, window_seconds: float, frames_pe
 
 
 def build_labels(row: dict, window_seconds: float, num_windows: int):
-    """Derives per-window multi-label non-verbal targets and one
-    utterance-level emotion target from a build_training_set.py row's
-    tagged_text plus any event timing metadata the source provided.
-    Rows without word-level timing default every detected non-verbal tag to
-    window 0 (a documented simplification — precise per-window supervision
-    needs source timing that not every dataset provides equally).
-    """
     import torch
 
     from data.tag_schema import ANY_TAG_RE, BARE_TAG_RE, EMOTION_TAG_RE
@@ -150,7 +119,7 @@ def train_classifier_head(args) -> None:
     train_path = os.path.join(cfg["data"]["processed_dir"], f"train_{tag}.jsonl")
     rows = [json.loads(l) for l in open(train_path)]
 
-    frames_per_second = 50.0  # Whisper encoder: 50 hidden-state frames/sec (10ms hop, 20ms after conv stride)
+    frames_per_second = 50.0
     window_seconds = cfg["tag_reliability"]["layer2_classifier_window_seconds"]
 
     for epoch in range(3):
@@ -163,7 +132,7 @@ def train_classifier_head(args) -> None:
             input_features = torch.tensor(features, dtype=torch.float32).unsqueeze(0).to(device)
 
             with torch.no_grad():
-                enc_out = encoder(input_features).last_hidden_state[0]  # (frames, hidden)
+                enc_out = encoder(input_features).last_hidden_state[0]
 
             num_windows = max(1, enc_out.shape[0] // max(1, int(window_seconds * frames_per_second)))
             windowed = window_encoder_hidden_states(enc_out, window_seconds, frames_per_second).unsqueeze(0)
