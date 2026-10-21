@@ -1,18 +1,3 @@
-"""
-Merges the four normalized source datasets into one training set of
-(audio_path, tagged_text, source) examples, using the schema in
-tag_schema.py and the mappings in normalize_labels.py.
-
-    python -m data.build_training_set --subsample     # 15k-20k stratified, for fast iteration
-    python -m data.build_training_set --full           # full merged set, for the final run
-
-Each source dataset stores non-verbal/emotion metadata differently; the
-`extract_*` functions below are per-source adapters that normalize a raw
-HF `datasets.Dataset` row into a common `RawExample`. The exact column
-names depend on the specific release you downloaded — if a KeyError fires
-here, inspect one row with `ds[0]` and adjust the adapter; this module
-deliberately fails loudly on an unexpected schema rather than guessing.
-"""
 from __future__ import annotations
 
 import argparse
@@ -40,43 +25,26 @@ from data.tag_schema import (
     format_pause_tag,
 )
 
-
 @dataclass
 class RawExample:
     audio_path: str
     words: list[str]
-    # list of (word_index_before_which_to_insert, tag_kind, value)
-    #   tag_kind == "nonverbal" -> value is a raw source label string
-    #   tag_kind == "pause"     -> value is duration in seconds (float)
     events: list[tuple[int, str, str | float]] = field(default_factory=list)
     emotion_raw: str | None = None
     source: str = ""
-
 
 @dataclass
 class BuiltExample:
     audio_path: str
     tagged_text: str
     source: str
-    tag_categories: set[str]  # which schema tags appear, for stratification/balance
-
+    tag_categories: set[str]
 
 def load_config(path: str = "config.yaml") -> dict:
     with open(path) as f:
         return yaml.safe_load(f)
 
-
-# ---------------------------------------------------------------------------
-# Per-source adapters. Each yields RawExample. Adjust field names to match
-# the actual downloaded schema (see module docstring).
-# ---------------------------------------------------------------------------
-
 def _parse_bracket_annotated_text(text: str) -> tuple[list[str], list[tuple[int, str, str]]]:
-    """Splits text like "You're so funny [Laughter]" into plain words plus
-    (word_index, "nonverbal", raw_label) events — used for sources (NVSpeech)
-    whose transcript already carries inline bracket tags, rather than a
-    separate event-list column.
-    """
     words: list[str] = []
     events: list[tuple[int, str, str]] = []
     for tok in text.split():
@@ -94,17 +62,10 @@ _EMOJI_RE = re.compile(
 
 
 def _parse_emoji_annotated_text(text: str) -> tuple[list[str], list[tuple[int, str, str]]]:
-    """deepvk/NonverbalTTS's `Result` field embeds non-verbal events as emoji
-    inline in the words (e.g. "I can't 🤣 stop laughing"), rather than
-    brackets or a separate event list.
-    """
     words: list[str] = []
     events: list[tuple[int, str, str]] = []
     for tok in text.split():
         stripped = _EMOJI_RE.sub("", tok)
-        # U+FE0F/U+FE0E (variation selectors) render as their own regex match
-        # when not glued to the preceding base emoji in this codepoint
-        # sequence; they're presentation modifiers, not events on their own.
         emojis = [e for e in _EMOJI_RE.findall(tok) if e not in ("️", "︎")]
         for emoji in emojis:
             events.append((len(words), "nonverbal", emoji))
@@ -118,11 +79,6 @@ def _audio_out_path(cache_dir: str, source: str, split: str, idx: int) -> str:
 
 
 def extract_nvspeech(raw_dir: str, cache_dir: str) -> list[RawExample]:
-    """Source: amphion/Emilia-NV (gated — see data/download_datasets.py).
-    Transcript field carries inline bracket tags, e.g. "[Laughter]"; exact
-    column name isn't independently confirmable without access, so this
-    tries the commonly-used candidates and fails loudly if none match.
-    """
     from datasets import load_from_disk
 
     from data.audio_preprocessing import materialize_hf_audio
@@ -147,9 +103,6 @@ def extract_nvspeech(raw_dir: str, cache_dir: str) -> list[RawExample]:
 
 
 def extract_nonverbaltts(raw_dir: str, cache_dir: str) -> list[RawExample]:
-    """Source: deepvk/NonverbalTTS. Uses the `Result` consensus transcript
-    (emoji-annotated) and `Emotion` columns confirmed on the live dataset
-    card (Sept 2026)."""
     from datasets import load_from_disk
 
     from data.audio_preprocessing import materialize_hf_audio
@@ -160,7 +113,7 @@ def extract_nonverbaltts(raw_dir: str, cache_dir: str) -> list[RawExample]:
         split = ds[split_name] if hasattr(ds, "keys") else ds
         for i, row in enumerate(split):
             if not row.get("Result"):
-                continue  # a handful of rows have no consensus transcript
+                continue
             words, events = _parse_emoji_annotated_text(row["Result"])
             audio_path = _audio_out_path(cache_dir, "nonverbaltts", split_name, i)
             materialize_hf_audio(row["audio"], audio_path)
@@ -169,8 +122,6 @@ def extract_nonverbaltts(raw_dir: str, cache_dir: str) -> list[RawExample]:
 
 
 def extract_iemocap(raw_dir: str, cache_dir: str) -> list[RawExample]:
-    """Source: AbstractTTS/IEMOCAP (public re-release with both a
-    `transcription` and `major_emotion` column, confirmed live)."""
     from datasets import load_from_disk
 
     from data.audio_preprocessing import materialize_hf_audio
@@ -191,11 +142,6 @@ def extract_iemocap(raw_dir: str, cache_dir: str) -> list[RawExample]:
 
 
 def extract_meld(raw_dir: str, cache_dir: str) -> list[RawExample]:
-    """Source: ajyy/MELD_audio. Skipped by default in download_datasets.py
-    because its loader needs trust_remote_code=True; this adapter assumes
-    the standard MELD column names (Utterance, Emotion) used by every other
-    MELD release, but hasn't been run against this specific repo — verify
-    row.keys() once you've opted into --allow-remote-code."""
     from datasets import load_from_disk
 
     from data.audio_preprocessing import materialize_hf_audio
@@ -220,11 +166,6 @@ EXTRACTORS = {
     "meld": extract_meld,
 }
 
-
-# ---------------------------------------------------------------------------
-# Normalization + tagged-text construction
-# ---------------------------------------------------------------------------
-
 def build_tagged_text(
     ex: RawExample,
     nonverbal_audit: MappingAudit,
@@ -234,13 +175,11 @@ def build_tagged_text(
     words = list(ex.words)
     tag_categories: set[str] = set()
 
-    # Insert non-verbal / pause events at their word positions, back to front
-    # so earlier insertion indices stay valid.
     for idx, kind, value in sorted(ex.events, key=lambda e: -e[0]):
         if kind == "nonverbal":
             target = normalize_label(ex.source, "nonverbal", str(value), nonverbal_audit)
             if target is None:
-                continue  # unmapped raw label; logged in the audit, dropped here
+                continue
             rare_category_counts[target] += 1
             words.insert(idx, format_nonverbal_tag(target))
             tag_categories.add(target)
@@ -271,11 +210,6 @@ def build_tagged_text(
 def collapse_rare_categories(
     examples: list[BuiltExample], min_examples: int
 ) -> list[BuiltExample]:
-    """Any NONVERBAL_TAGS_NO_DURATION category (excluding PAUSE, and never
-    emotion tags) that appears in fewer than `min_examples` built examples is
-    rewritten to DISTRESS_SOUND, per the long-tail handling documented in the
-    spec. Documented, not averaged away.
-    """
     counts = Counter()
     for ex in examples:
         for cat in ex.tag_categories:
@@ -307,8 +241,6 @@ def stratified_split(
     assert abs(train + val + test - 1.0) < 1e-6
     rng = random.Random(seed)
 
-    # Stratify by (source, primary tag category) so rare categories land in
-    # every split rather than clustering into just one.
     buckets: dict[tuple[str, str], list[BuiltExample]] = defaultdict(list)
     for ex in examples:
         primary = sorted(ex.tag_categories)[0] if ex.tag_categories else "NONE"
@@ -386,7 +318,7 @@ def main() -> None:
     for source_cfg in cfg["data"]["sources"]:
         name = source_cfg["name"]
         if name not in EXTRACTORS:
-            continue  # e.g. librispeech_clean_subset, used only by the hallucination eval
+            continue
         if not os.path.isdir(os.path.join(raw_dir, name)):
             print(f"SKIPPING {name!r}: not found under {raw_dir} (not downloaded / gated / opted out).")
             continue
