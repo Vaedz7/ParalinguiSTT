@@ -1,16 +1,3 @@
-"""
-Deterministic tagged-transcript -> natural-prose conversion.
-
-No model call anywhere in this module. Every rule here is a fixed lookup
-table or numeric bucket, so behavior is fully reproducible and unit-testable
-against exact golden strings (see tests/test_textualize.py).
-
-Pipeline position: this is the second stage of the perception layer. Stage
-one (model/inference.py, merge/align_and_merge.py) produces a tagged string
-like "[SIGH] I guess [PAUSE:1.2s] it's fine [EMOTION:flat]". This module
-turns that into "I guess... it's fine." (natural mode) or a closed-caption
-style string with parentheticals (descriptive mode).
-"""
 from __future__ import annotations
 
 import re
@@ -18,19 +5,13 @@ from typing import Literal
 
 Mode = Literal["natural", "descriptive"]
 
-# ---------------------------------------------------------------------------
-# Pause duration -> punctuation weight.
-# Ranges are half-open: [lo, hi). The last bucket is unbounded above.
-# ---------------------------------------------------------------------------
 PAUSE_RULES: list[tuple[float, float, str]] = [
-    (0.0, 0.3, ""),              # below perceptual threshold: no punctuation
-    (0.3, 0.8, ","),             # short pause: comma, only if grammatically sensible
-    (0.8, 1.5, "..."),           # medium pause: ellipsis
-    (1.5, float("inf"), "...  "),  # long pause: ellipsis + extra spacing
+    (0.0, 0.3, ""),
+    (0.3, 0.8, ","),
+    (0.8, 1.5, "..."),
+    (1.5, float("inf"), "...  "),
 ]
 
-# Non-verbal tags: natural mode either omits or folds into punctuation;
-# descriptive mode keeps an explicit parenthetical (closed-caption convention).
 NONVERBAL_NATURAL = {
     "SIGH": "", "BREATH": "", "COUGH": "", "THROAT_CLEAR": "",
     "GASP": "", "LAUGH": "", "CRY": "", "DISTRESS_SOUND": "",
@@ -43,7 +24,6 @@ NONVERBAL_DESCRIPTIVE = {
     "SILENCE": "(silence)",
 }
 
-# Emotion tags: only affect terminal punctuation, natural mode.
 EMOTION_PUNCTUATION = {
     "EXCITED": "!", "ANGRY": "!", "HAPPY": "!",
     "SAD": "...", "ANXIOUS": "...", "FLAT": ".", "NEUTRAL": ".",
@@ -67,14 +47,6 @@ def _pause_punct(seconds: float) -> str:
 
 
 def _tokenize(tagged_text: str) -> list[tuple[str, object]]:
-    """Split into an ordered sequence of ('word', str) / ('nonverbal', TAG) /
-    ('pause', seconds) / ('emotion', TAG) tokens.
-
-    Done as an explicit two-pass split (tags first, then whitespace within
-    the text runs between them) rather than one regex substitution pass,
-    since pause duration and emotion both need numeric/categorical lookups
-    downstream, and this keeps token order faithful to the source string.
-    """
     tokens: list[tuple[str, object]] = []
     for chunk in _TAG_SPLIT_RE.split(tagged_text):
         if not chunk:
@@ -103,12 +75,6 @@ def _tokenize(tagged_text: str) -> list[tuple[str, object]]:
 
 
 def textualize(tagged_text: str, mode: Mode = "natural") -> str:
-    """
-    Deterministic rule-based conversion. No model call.
-
-        textualize("[SIGH] I guess [PAUSE:1.2s] it's fine [EMOTION:flat]")
-          == "I guess... it's fine."
-    """
     if mode not in ("natural", "descriptive"):
         raise ValueError(f"unknown mode: {mode!r}")
 
@@ -117,7 +83,7 @@ def textualize(tagged_text: str, mode: Mode = "natural") -> str:
     tokens = _tokenize(tagged_text)
 
     result = ""
-    trailing_pause_len = 0  # chars of glued pause-punctuation at the current tail
+    trailing_pause_len = 0
     final_emotion: str | None = None
 
     def append_content(text: str) -> None:
@@ -153,8 +119,6 @@ def textualize(tagged_text: str, mode: Mode = "natural") -> str:
         result = result.rstrip()
         if mode == "natural":
             result += EMOTION_PUNCTUATION.get(final_emotion, ".")
-        # descriptive mode keeps terminal punctuation too, for readability,
-        # using the same lookup as natural mode.
         else:
             result += EMOTION_PUNCTUATION.get(final_emotion, ".")
 
