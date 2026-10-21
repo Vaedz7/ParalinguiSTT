@@ -1,46 +1,3 @@
-"""
-Downloads the four source datasets into data/raw/.
-
-Nothing in this file runs automatically — it's a CLI, run explicitly by the
-user:
-
-    python -m data.download_datasets --dataset nvspeech
-    python -m data.download_datasets --all
-
-Verified against the live HF Hub (September 2026) before this file was
-written — see README.md's "Datasets" section for how each ID was confirmed
-and what its actual schema looks like:
-
-  - nvspeech        -> amphion/Emilia-NV. This is the *automatically*
-                       annotated 174k-utterance / 573h NVSpeech release, not
-                       the smaller 48,430-utterance manually annotated
-                       subset described in the NVSpeech paper (that subset
-                       isn't separately published on the Hub at time of
-                       writing) — subsampling still applies per config.yaml.
-                       **Gated**: requires accepting the dataset's license on
-                       huggingface.co in your own account, then
-                       `huggingface-cli login` locally, before this will
-                       download. Nothing here can do that click-through for
-                       you.
-  - nonverbaltts    -> deepvk/NonverbalTTS. Ungated. Non-verbal events are
-                       emoji annotations embedded in the `Result` text field
-                       (see data/build_training_set.py's emoji map), not a
-                       separate word-index event list.
-  - iemocap         -> AbstractTTS/IEMOCAP. Ungated community re-release with
-                       both a `transcription` and a `major_emotion` column
-                       (the original USC IEMOCAP requires a separate
-                       registration at sail.usc.edu and isn't used here).
-  - meld            -> ajyy/MELD_audio. Its dataset card describes a custom
-                       loading script, which HF's `datasets` library will
-                       refuse to run unless `trust_remote_code=True` is
-                       passed — that means executing third-party Python code
-                       from that repo. This script does NOT set that flag by
-                       default; MELD is skipped with a clear message unless
-                       you pass --allow-remote-code after reviewing that
-                       repo's script yourself.
-  - librispeech_clean_subset -> librispeech_asr, config "clean",
-                       split "test.clean". Ungated.
-"""
 from __future__ import annotations
 
 import argparse
@@ -84,10 +41,6 @@ def download_one(name: str, raw_dir: str, allow_remote_code: bool) -> bool:
 
     try:
         if name == "librispeech_clean_subset":
-            # openslr/librispeech_asr names this split "test" (not
-            # "test.clean" like the old unnamespaced librispeech_asr repo) —
-            # confirmed from the error the first attempt raised, which
-            # listed the real split names.
             ds = load_dataset(hf_id, "clean", split="test", trust_remote_code=allow_remote_code)
         else:
             ds = load_dataset(hf_id, trust_remote_code=allow_remote_code)
