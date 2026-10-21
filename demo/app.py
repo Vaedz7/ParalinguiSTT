@@ -1,13 +1,3 @@
-"""
-Gradio demo: audio in -> Layer 1 tagged output, Layer 1+2 classifier-merged
-tagged output, and the textualized natural-language line for each, shown
-side by side so the hallucination-mitigation comparison is visible live.
-
-    python -m demo.app
-
-Runs fully offline once the model checkpoints exist locally (no network
-calls at inference time).
-"""
 from __future__ import annotations
 
 import os
@@ -48,11 +38,6 @@ def build_pipeline(cfg: dict):
         print(f"WARNING: no classifier head found at {head_path}; Layer 1+2 output will use an untrained head.")
     head.to(device)
 
-    # Plain, un-fine-tuned Whisper -- a fresh WhisperForConditionalGeneration
-    # load (not tokenizer_setup.setup_tokenizer_and_model, which adds the 17
-    # tag special tokens and resizes embeddings), so this is exactly the
-    # model as shipped by openai, for a fair "what did fine-tuning buy us"
-    # comparison.
     from transformers import WhisperForConditionalGeneration, WhisperProcessor
 
     base_processor = WhisperProcessor.from_pretrained(cfg["model"]["base_model"])
@@ -81,14 +66,6 @@ def make_infer_fn(cfg: dict, processor, model, head, base_processor, base_model,
         sr, waveform = audio
         raw = np.asarray(waveform)
         if np.issubdtype(raw.dtype, np.integer):
-            # gr.Audio(type="numpy") hands back int16 PCM (range
-            # roughly [-32768, 32767]), not normalized float. Casting that
-            # straight to float32 without rescaling feeds Whisper's feature
-            # extractor amplitudes ~30000x too large, which produces a
-            # garbage log-mel spectrogram and near-instant EOS at
-            # generation time -- symptom: transcription collapses to one
-            # (often wrong) word, and no tag has a chance to be detected on
-            # top of already-corrupted input.
             waveform = raw.astype(np.float32) / (np.iinfo(raw.dtype).max + 1)
         else:
             waveform = raw.astype(np.float32)
@@ -121,10 +98,6 @@ def make_infer_fn(cfg: dict, processor, model, head, base_processor, base_model,
         detections = run_classifier_detections(head, enc_hidden, window_seconds, l2_threshold)
         layer2_text = merge_detections_into_transcript(words, detections)
 
-        # Raw top-emotion confidence, shown regardless of whether it cleared
-        # its threshold and made it into the tagged text above -- this is
-        # what lets you see "the classifier thinks HAPPY at 42%" even when
-        # the slider is set high enough to suppress the tag itself.
         l1_emotion_str = (
             f"{layer1.emotion_tag} (confidence: {layer1.emotion_confidence:.2f})"
             if layer1.emotion_tag is not None
