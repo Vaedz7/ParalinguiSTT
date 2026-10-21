@@ -1,16 +1,3 @@
-"""
-Runs the 20 hand-picked hard examples (sarcasm via flat delivery, hedged
-agreement, mid-sentence hesitation) through both pipelines and both
-textualize() modes, writing results/qualitative.md for the capstone demo.
-
-HARD_EXAMPLES below was hand-selected from the actual held-out
-test/val_subsample.jsonl split (NonverbalTTS + IEMOCAP), picked by pattern
-(agreeable/positive wording paired with a non-HAPPY emotion tag for
-sarcasm-via-flat-delivery proxies since NonverbalTTS+IEMOCAP never produced
-a raw label mapping to schema FLAT; hedge words like "I guess"/"maybe"; and
-mid-sentence [PAUSE]/[BREATH] tags) then eyeballed for genuine ambiguity —
-not synthesized audio.
-"""
 from __future__ import annotations
 
 import argparse
@@ -19,11 +6,7 @@ import os
 
 import yaml
 
-# Each entry: (audio_path, short description of why it's hard)
 HARD_EXAMPLES: list[tuple[str, str]] = [
-    # --- sarcasm / deadpan delivery (schema has no FLAT examples in this
-    # merged dataset, so these use agreeable/positive wording paired with a
-    # non-HAPPY emotion tag as the closest real proxy) ---
     ("data/processed/audio_cache/iemocap/train_007917.wav",
      "sarcasm: polite thank-you phrasing delivered as ANGRY, not HAPPY"),
     ("data/processed/audio_cache/iemocap/train_005578.wav",
@@ -38,7 +21,6 @@ HARD_EXAMPLES: list[tuple[str, str]] = [
      "hedged praise (great, kind of, sort of) trailing into NEUTRAL"),
     ("data/processed/audio_cache/iemocap/train_005592.wav",
      "negated happy ('I don't make you happy') tagged SAD"),
-    # --- hedged agreement ---
     ("data/processed/audio_cache/iemocap/train_003879.wav",
      "hedged admission of loss (kind of, you know) tagged SAD"),
     ("data/processed/audio_cache/iemocap/train_003255.wav",
@@ -53,7 +35,6 @@ HARD_EXAMPLES: list[tuple[str, str]] = [
      "double-hedged backhanded remark (perhaps maybe, might have) tagged ANGRY"),
     ("data/processed/audio_cache/iemocap/train_006998.wav",
      "hedged uncertainty (I don't know) tagged EXCITED -- tone/text mismatch"),
-    # --- mid-sentence hesitation ---
     ("data/processed/audio_cache/nonverbaltts/test_000343.wav",
      "mid-sentence LAUGH+BREATH interrupting an unfinished thought"),
     ("data/processed/audio_cache/nonverbaltts/train_002720.wav",
