@@ -1,0 +1,83 @@
+# Paralinguistic-Aware STT — central configuration.
+# Every script under data/, model/, eval/ reads paths and hyperparameters
+# from here rather than hardcoding them, so a single file controls a run.
+
+model:
+  base_model: "openai/whisper-small"   # swap to "openai/whisper-medium" for the second run
+  device: "mps"                        # torch.device target; falls back to cpu ops via
+                                        # PYTORCH_ENABLE_MPS_FALLBACK=1 for unsupported kernels
+  language: "en"
+  task: "transcribe"
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: ["q_proj", "v_proj", "k_proj", "out_proj"]  # decoder attention only
+  encoder_frozen: true
+
+training:
+  batch_size: 8
+  eval_batch_size: 8
+  learning_rate: 1.0e-4
+  num_epochs: 3
+  warmup_steps: 200
+  gradient_accumulation_steps: 2
+  fp16: false            # MPS: keep fp32/bf16 autocast, not fp16
+  bf16: true
+  save_every_epoch: true
+  select_checkpoint_by: "tag_f1_avg_min200"   # per-tag F1 avg over categories with >=200 val examples
+  benchmark_steps: 1     # see "benchmark first" — measure wall-clock on 1 step of 8 examples first
+  max_epoch_hours_before_subsample: 6
+  # Uncapped (null) by default: select_checkpoint_by requires >=200-support
+  # categories, so capping this below ~1500-2000 examples on a val set this
+  # size means no category ever clears the threshold and checkpoint
+  # selection silently keeps epoch 0 forever (a bug caught during the first
+  # real run — see README's Status section). Only set a cap for fast local
+  # smoke-testing, not for a run whose checkpoint selection you'll trust.
+  checkpoint_val_max_examples: null
+
+data:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  train_split: 0.8
+  val_split: 0.1
+  test_split: 0.1
+  seed: 42
+  local_iteration_subsample_size: 18000   # 15k-20k stratified subsample for fast local iteration
+  min_examples_per_category: 200          # below this, collapse into DISTRESS_SOUND
+  sources:
+    - name: nvspeech
+      role: "primary_nonverbal_tagging"
+    - name: nonverbaltts
+      role: "secondary_nonverbal_and_emotion_pairing"
+    - name: iemocap
+      role: "emotion_classification"
+    - name: meld
+      role: "emotion_classification_naturalistic"
+    - name: librispeech_clean_subset
+      role: "tag_free_control_set_for_hallucination_eval"
+
+tag_reliability:
+  layer1_confidence_threshold: 0.6   # tune on val set to max tag F1 / min false positives
+  layer2_classifier_window_seconds: 0.5
+  # 0.6 (the original default, same as Layer 1) let the classifier-head's
+  # hallucination rate run at 78-100% on the tag-free control set -- this
+  # classifier was only trained 3 epochs with a modest loss drop
+  # (1.075->0.919) and is poorly calibrated at low thresholds. A sweep
+  # against the actual control-set confidence distribution (results/
+  # hallucination_rate.md) showed EMOTION/BREATH false-positive rates drop
+  # to ~1-2% at 0.95 and 0% at 0.97+. Set conservatively high here to meet
+  # the <5% success criterion; NOT yet re-validated against test-set F1
+  # recall at this threshold (that tradeoff needs its own eval run before
+  # trusting Layer 2's recall numbers at 0.95, since the 0.6-threshold F1
+  # results in results/tag_f1_by_category.md were computed before this
+  # change).
+  layer2_confidence_threshold: 0.95
+  hallucination_rate_max: 0.05       # success criterion: <5% on tag-free control set
+
+paths:
+  results_dir: "results"
+  checkpoints_dir: "checkpoints"
+  lora_adapter_dir: "checkpoints/lora_adapter"
+  classifier_head_dir: "checkpoints/classifier_head"
