@@ -1,17 +1,3 @@
-"""
-LoRA fine-tuning of Whisper on MPS.
-
-    PYTORCH_ENABLE_MPS_FALLBACK=1 python -m model.train --subsample   # validate the pipeline first
-    PYTORCH_ENABLE_MPS_FALLBACK=1 python -m model.train --full        # overnight, final checkpoint
-
-The env var above must be set before `torch` is imported anywhere in the
-process (not just here) — a handful of ops used in audio preprocessing and
-generation aren't implemented on MPS yet and need to fall back to CPU rather
-than crash. This script sets it defensively at the top in case it's launched
-without the env var already exported, but exporting it in the shell before
-running (as in the commands above) is the reliable way, since some
-dependencies import torch as a side effect of their own import.
-"""
 from __future__ import annotations
 
 import json
@@ -54,19 +40,6 @@ def build_lora_model(model, lora_cfg: dict):
         lora_dropout=lora_cfg["dropout"],
         target_modules=lora_cfg["target_modules"],
         bias="none",
-        # Whisper ties decoder.embed_tokens and proj_out to one weight
-        # matrix (verified: openai/whisper-small has tie_word_embeddings=True
-        # and proj_out.weight IS embed_tokens.weight). LoRA's attention-only
-        # target_modules never touches that matrix, so after
-        # resize_token_embeddings the newly-added tag tokens' rows stay at
-        # their random init for the whole run — the model can never learn to
-        # emit them no matter how well the rest of the loss converges (this
-        # is exactly what happened: F1 was 0.0 on every category across all
-        # 3 epochs of the first training run despite train loss dropping
-        # normally). modules_to_save fully fine-tunes these two named
-        # modules instead of leaving them frozen; peft clones each into an
-        # independently-trainable copy, which breaks the hard tie but is the
-        # standard fix for vocab-expansion + LoRA.
         modules_to_save=["embed_tokens", "proj_out"],
     )
     model = get_peft_model(model, peft_config)
@@ -75,11 +48,6 @@ def build_lora_model(model, lora_cfg: dict):
 
 
 class TaggedSpeechDataset:
-    """Loads a build_training_set.py jsonl split. Reads audio and tokenizes
-    the tagged target text lazily in __getitem__ so the full dataset never
-    needs to be held as decoded waveforms in memory at once.
-    """
-
     def __init__(self, jsonl_path: str, processor):
         self.processor = processor
         self.rows = []
@@ -115,10 +83,6 @@ def collate_fn(batch, pad_token_id: int):
 
 
 def benchmark_one_step(model, loader, device, steps: int = 1) -> float:
-    """Measures wall-clock seconds/step on real batches, per the project's
-    "benchmark first" requirement — never estimate MPS throughput, measure
-    it. Returns average seconds/step.
-    """
     import torch
 
     model.train()
@@ -178,8 +142,7 @@ def train(args) -> None:
         shuffle=False,
         collate_fn=lambda b: collate_fn(b, pad_id),
     )
-
-    # --- Benchmark first, per the spec: measure before committing. ---
+    
     step_seconds = benchmark_one_step(model, train_loader, device, steps=cfg["training"]["benchmark_steps"])
     steps_per_epoch = max(1, len(train_ds) // cfg["training"]["batch_size"])
     epoch_hours = step_seconds * steps_per_epoch / 3600
@@ -219,12 +182,6 @@ def train(args) -> None:
                 optimizer.zero_grad()
         print(f"Epoch {epoch}: train loss {running_loss / max(1, len(train_loader)):.4f}")
 
-        # Per-epoch checkpoint selection by per-tag F1, min-200-support
-        # categories only (see config.yaml training.select_checkpoint_by).
-        # Generation is far slower than a training step and this runs
-        # example-by-example, so it's capped to checkpoint_val_max_examples
-        # for per-epoch signal; eval/compute_tag_f1.py's final test-set
-        # scoring (run separately, once, after training) is uncapped.
         model.eval()
         val_cap = cfg["training"]["checkpoint_val_max_examples"]
         val_subset = val_ds.rows if val_cap is None else val_ds.rows[:val_cap]
