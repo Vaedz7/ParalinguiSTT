@@ -35,7 +35,6 @@ def materialize_hf_audio(audio_value, out_path: str, target_sr: int = WHISPER_SA
 
 
 def load_audio(path: str, target_sr: int = WHISPER_SAMPLE_RATE) -> np.ndarray:
-    """Load an audio file as a mono float32 waveform resampled to target_sr."""
     import librosa
 
     waveform, _ = librosa.load(path, sr=target_sr, mono=True)
