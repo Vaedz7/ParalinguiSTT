@@ -1,13 +1,3 @@
-"""
-Per-tag F1, computed separately for each category — never averaged across
-categories, per the project's success criteria (rare categories score far
-lower than common ones and an average hides that).
-
-Two independent pipelines can be scored with the same function: Layer 1
-(confidence-gated decoder tags) and Layer 1+2 (classifier-merged tags) —
-compare_pipelines() runs both and writes results/tag_f1_by_category.md with
-one row per tag, side by side.
-"""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -16,21 +6,12 @@ from data.tag_schema import ANY_TAG_RE, EMOTION_TAG_RE, PAUSE_TAG_RE, BARE_TAG_R
 
 
 def _extract_categories(tagged_text: str) -> set[str]:
-    """Reduces a tagged string to the set of tag *categories* present
-    (PAUSE collapses all durations to one category; EMOTION:<x> is its own
-    category per emotion value) — presence/absence per utterance is what
-    F1 is computed over, not exact position.
-    """
     cats = set()
     for span in ANY_TAG_RE.finditer(tagged_text):
         tag = span.group(0)
         if PAUSE_TAG_RE.match(tag):
             cats.add("PAUSE")
         elif EMOTION_TAG_RE.match(tag):
-            # Prefixed to match the "EMOTION:<x>" category naming used
-            # everywhere else (compute_hallucination_rate.py, train.py's
-            # all_tag_categories, build_training_set.py's tag_categories) —
-            # without the prefix this can never match those category names.
             cats.add(f"EMOTION:{EMOTION_TAG_RE.match(tag).group(1).upper()}")
         else:
             m = BARE_TAG_RE.match(tag)
@@ -42,11 +23,6 @@ def _extract_categories(tagged_text: str) -> set[str]:
 def compute_tag_f1(
     predictions: list[str], references: list[str], categories: list[str]
 ) -> dict[str, dict[str, float]]:
-    """predictions/references are parallel lists of tagged text.
-    Returns {category: {precision, recall, f1, support}}.
-    "support" = number of reference utterances containing that category —
-    this is what min-200-support checkpoint selection filters on.
-    """
     tp = defaultdict(int)
     fp = defaultdict(int)
     fn = defaultdict(int)
@@ -77,9 +53,6 @@ def compute_tag_f1(
 
 
 def avg_f1_over_min_support(f1_by_category: dict[str, dict[str, float]], min_support: int) -> float:
-    """Used by model/train.py for checkpoint selection: average F1 across
-    only the categories with enough validation examples to be meaningful.
-    """
     eligible = [v["f1"] for v in f1_by_category.values() if v["support"] >= min_support]
     return sum(eligible) / len(eligible) if eligible else 0.0
 
