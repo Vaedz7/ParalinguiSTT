@@ -1,9 +1,3 @@
-"""
-Word error rate, tags stripped from both prediction and reference before
-scoring — success criterion is WER within 3 points of the base model's
-un-fine-tuned WER on the same test set, so this also supports scoring a
-plain (non-tag-aware) base-model baseline for comparison.
-"""
 from __future__ import annotations
 
 import jiwer
