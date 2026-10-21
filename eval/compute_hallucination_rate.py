@@ -1,16 +1,3 @@
-"""
-Hallucination rate on the tag-free control set — a required metric, not
-optional (see project spec). Any tag emitted at all on clean, tag-free
-speech (no non-verbal events, neutral/unlabeled tone — e.g. a LibriSpeech
-subset) is by definition a false positive with no possible correct answer.
-
-Runs both Layer 1 (decoder tags, confidence-gated) and Layer 1+2
-(classifier-merged) on the same control set and reports the rate per
-pipeline, per tag category, in results/hallucination_rate.md. Whichever
-pipeline wins here without meaningfully hurting F1 (see
-eval/compute_tag_f1.py) is the one that ships in the demo — report both
-regardless, per the spec.
-"""
 from __future__ import annotations
 
 import argparse
@@ -44,11 +31,6 @@ def extract_emitted_categories(tagged_text: str) -> set[str]:
 
 
 def compute_hallucination_rate(control_outputs: list[str]) -> tuple[float, dict[str, int]]:
-    """control_outputs: one tagged-text string per control-set utterance,
-    produced by a single pipeline. Returns (rate, per_category_counts) where
-    rate = fraction of utterances with >=1 emitted tag of any kind, and the
-    counts break down which categories were hallucinated and how often.
-    """
     per_category = Counter()
     n_with_any_tag = 0
     for text in control_outputs:
