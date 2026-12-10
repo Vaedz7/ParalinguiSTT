@@ -98,6 +98,12 @@ def test_silence_only_natural_mode_is_empty():
 def test_silence_only_descriptive_mode():
     assert textualize("[SILENCE]", mode="descriptive") == "(silence)"
 
+def test_existing_period_is_replaced_not_stacked():
+    assert textualize("Have a wonderful day. [EMOTION:angry]") == "Have a wonderful day!"
+
+def test_existing_question_mark_is_kept():
+    assert textualize("You know? [EMOTION:sad]") == "You know?"
+
 def test_unknown_tag_raises():
     try:
         textualize("[NOT_A_TAG] hello [EMOTION:neutral]")

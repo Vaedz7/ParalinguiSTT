@@ -34,17 +34,14 @@ _PAUSE_RE = re.compile(r"^\[PAUSE:(\d+(?:\.\d+)?)s\]$", re.IGNORECASE)
 _EMOTION_RE = re.compile(r"^\[EMOTION:([A-Za-z]+)\]$", re.IGNORECASE)
 _BARE_RE = re.compile(r"^\[([A-Za-z_]+)\]$")
 
-
 class TagParseError(ValueError):
     pass
-
 
 def _pause_punct(seconds: float) -> str:
     for lo, hi, punct in PAUSE_RULES:
         if lo <= seconds < hi:
             return punct
     return PAUSE_RULES[-1][2]
-
 
 def _tokenize(tagged_text: str) -> list[tuple[str, object]]:
     tokens: list[tuple[str, object]] = []
@@ -72,7 +69,6 @@ def _tokenize(tagged_text: str) -> list[tuple[str, object]]:
             for word in chunk.split():
                 tokens.append(("word", word))
     return tokens
-
 
 def textualize(tagged_text: str, mode: Mode = "natural") -> str:
     if mode not in ("natural", "descriptive"):
@@ -117,9 +113,7 @@ def textualize(tagged_text: str, mode: Mode = "natural") -> str:
         if trailing_pause_len:
             result = result[:-trailing_pause_len]
         result = result.rstrip()
-        if mode == "natural":
-            result += EMOTION_PUNCTUATION.get(final_emotion, ".")
-        else:
-            result += EMOTION_PUNCTUATION.get(final_emotion, ".")
+        if not result.endswith("?"):
+            result = result.rstrip(".,;:!") + EMOTION_PUNCTUATION.get(final_emotion, ".")
 
     return result.rstrip()

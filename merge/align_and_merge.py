@@ -3,12 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from data.tag_schema import (
+    ANY_TAG_RE,
     EMOTION_TAGS,
     NONVERBAL_TAGS_NO_DURATION,
     format_emotion_tag,
     format_nonverbal_tag,
 )
-
+from model.inference import CONTROL_TOKEN_RE
 
 @dataclass
 class WordTimestamp:
@@ -16,14 +17,12 @@ class WordTimestamp:
     start: float
     end: float
 
-
 @dataclass
 class ClassifierDetection:
     category: str
     window_start: float
     window_end: float
     confidence: float
-
 
 def get_word_timestamps(processor, model, waveform, device) -> list[WordTimestamp]:
     import torch
@@ -57,9 +56,12 @@ def get_word_timestamps(processor, model, waveform, device) -> list[WordTimestam
         start, end = chunk["timestamp"]
         if start is None or end is None:
             continue
-        words.append(WordTimestamp(word=chunk["text"].strip(), start=float(start), end=float(end)))
+        raw = chunk["text"]
+        text = ANY_TAG_RE.sub(" ", CONTROL_TOKEN_RE.sub(" ", raw)).strip()
+        if not text or (text != raw.strip() and not any(c.isalnum() for c in text)):
+            continue
+        words.append(WordTimestamp(word=text, start=float(start), end=float(end)))
     return words
-
 
 def get_top_emotion(head, encoder_hidden_states, window_seconds: float) -> tuple[str, float]:
     import torch
@@ -74,10 +76,7 @@ def get_top_emotion(head, encoder_hidden_states, window_seconds: float) -> tuple
     best_idx = int(torch.argmax(emotion_probs))
     return EMOTION_TAGS[best_idx], float(emotion_probs[best_idx])
 
-
-def run_classifier_detections(
-    head, encoder_hidden_states, window_seconds: float, confidence_threshold: float
-) -> list[ClassifierDetection]:
+def classifier_probabilities(head, encoder_hidden_states, window_seconds: float):
     import torch
 
     from model.classifier_head import window_encoder_hidden_states
@@ -86,31 +85,32 @@ def run_classifier_detections(
     windowed = window_encoder_hidden_states(encoder_hidden_states, window_seconds, frames_per_second)
     with torch.no_grad():
         nonverbal_logits, emotion_logits = head.forward(windowed.unsqueeze(0))
-    nonverbal_probs = torch.sigmoid(nonverbal_logits[0])  # (num_windows, num_nonverbal)
+    nonverbal_probs = torch.sigmoid(nonverbal_logits[0])
     emotion_probs = torch.softmax(emotion_logits[0], dim=-1)
+    return nonverbal_probs.tolist(), emotion_probs.tolist()
 
+def detections_from_probabilities(
+    nonverbal_probs, emotion_probs, window_seconds: float, confidence_threshold: float
+) -> list[ClassifierDetection]:
     detections = []
-    for w_idx in range(nonverbal_probs.shape[0]):
+    for w_idx, window in enumerate(nonverbal_probs):
         window_start = w_idx * window_seconds
-        window_end = window_start + window_seconds
-        for cat_idx, cat in enumerate(NONVERBAL_TAGS_NO_DURATION):
-            conf = float(nonverbal_probs[w_idx, cat_idx])
+        for cat, conf in zip(NONVERBAL_TAGS_NO_DURATION, window):
             if conf >= confidence_threshold:
-                detections.append(ClassifierDetection(cat, window_start, window_end, conf))
+                detections.append(ClassifierDetection(cat, window_start, window_start + window_seconds, conf))
 
-    best_emotion_idx = int(torch.argmax(emotion_probs))
-    best_emotion_conf = float(emotion_probs[best_emotion_idx])
-    if best_emotion_conf >= confidence_threshold:
+    best = max(range(len(emotion_probs)), key=emotion_probs.__getitem__)
+    if emotion_probs[best] >= confidence_threshold:
         detections.append(
-            ClassifierDetection(
-                category=f"EMOTION:{EMOTION_TAGS[best_emotion_idx]}",
-                window_start=0.0,
-                window_end=float("inf"),
-                confidence=best_emotion_conf,
-            )
+            ClassifierDetection(f"EMOTION:{EMOTION_TAGS[best]}", 0.0, float("inf"), emotion_probs[best])
         )
     return detections
 
+def run_classifier_detections(
+    head, encoder_hidden_states, window_seconds: float, confidence_threshold: float
+) -> list[ClassifierDetection]:
+    nonverbal_probs, emotion_probs = classifier_probabilities(head, encoder_hidden_states, window_seconds)
+    return detections_from_probabilities(nonverbal_probs, emotion_probs, window_seconds, confidence_threshold)
 
 def merge_detections_into_transcript(
     words: list[WordTimestamp], detections: list[ClassifierDetection]

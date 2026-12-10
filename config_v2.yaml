@@ -1,0 +1,60 @@
+model:
+  base_model: "openai/whisper-small"
+  device: "mps"
+  language: "en"
+  task: "transcribe"
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: ["q_proj", "v_proj", "k_proj", "out_proj"]
+  encoder_frozen: true
+
+training:
+  batch_size: 8
+  eval_batch_size: 8
+  learning_rate: 1.0e-4
+  num_epochs: 3
+  warmup_steps: 200
+  gradient_accumulation_steps: 2
+  fp16: false
+  bf16: true
+  save_every_epoch: true
+  select_checkpoint_by: "tag_f1_avg_min200"
+  benchmark_steps: 1
+  max_epoch_hours_before_subsample: 6
+  checkpoint_val_max_examples: null
+
+data:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed_v2"
+  train_split: 0.8
+  val_split: 0.1
+  test_split: 0.1
+  seed: 42
+  local_iteration_subsample_size: 18000
+  min_examples_per_category: 200
+  sources:
+    - name: nvspeech
+      role: "primary_nonverbal_tagging"
+    - name: nonverbaltts
+      role: "secondary_nonverbal_and_emotion_pairing"
+    - name: iemocap
+      role: "emotion_classification"
+    - name: meld
+      role: "emotion_classification_naturalistic"
+    - name: librispeech_clean_subset
+      role: "tag_free_control_set_for_hallucination_eval"
+
+tag_reliability:
+  layer1_confidence_threshold: 0.6
+  layer2_classifier_window_seconds: 0.5
+  layer2_confidence_threshold: 0.95
+  hallucination_rate_max: 0.05
+
+paths:
+  results_dir: "results/v2"
+  checkpoints_dir: "checkpoints/v2"
+  lora_adapter_dir: "checkpoints/v2/lora_adapter"
+  classifier_head_dir: "checkpoints/classifier_head"

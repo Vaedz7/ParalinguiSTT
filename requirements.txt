@@ -1,0 +1,23 @@
+# Python 3.11, native arm64 (not Rosetta), Apple M-series.
+torch>=2.3
+torchaudio>=2.3
+transformers>=4.42
+peft>=0.11
+datasets>=2.20
+torchcodec>=0.1  # required by `datasets`>=4.x for decoding Audio() columns
+accelerate>=0.31
+librosa>=0.10
+soundfile>=0.12
+jiwer>=3.0
+evaluate>=0.4
+gradio>=4.36
+pyyaml>=6.0
+numpy>=1.26
+scikit-learn>=1.4
+tqdm>=4.66
+pytest>=8.0
+
+# Secondary path only — attempt after benchmarking the PyTorch/MPS path
+# (see config.yaml training.benchmark_steps). Not installed by default.
+# mlx>=0.16
+# mlx-lm>=0.15

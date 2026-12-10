@@ -10,11 +10,9 @@ import argparse
 
 import yaml
 
-
 def load_config(path: str = "config.yaml") -> dict:
     with open(path) as f:
         return yaml.safe_load(f)
-
 
 def get_device(preferred: str):
     import torch
@@ -25,7 +23,6 @@ def get_device(preferred: str):
         return torch.device("cuda")
     print(f"WARNING: requested device {preferred!r} unavailable, falling back to cpu")
     return torch.device("cpu")
-
 
 def build_lora_model(model, lora_cfg: dict):
     from peft import LoraConfig, get_peft_model
@@ -45,7 +42,6 @@ def build_lora_model(model, lora_cfg: dict):
     model = get_peft_model(model, peft_config)
     model.print_trainable_parameters()
     return model
-
 
 class TaggedSpeechDataset:
     def __init__(self, jsonl_path: str, processor):
@@ -67,10 +63,14 @@ class TaggedSpeechDataset:
         labels = self.processor.tokenizer(row["tagged_text"]).input_ids
         return {"input_features": input_features, "labels": labels}
 
-
-def collate_fn(batch, pad_token_id: int):
+def collate_fn(batch, pad_token_id: int, start_token_id: int):
     import numpy as np
     import torch
+
+    for b in batch:
+        if b["labels"][0] == start_token_id:
+            b["labels"] = b["labels"][1:]
+        b["labels"] = b["labels"][:447]
 
     input_features = torch.tensor(np.stack([b["input_features"] for b in batch]), dtype=torch.float32)
 
@@ -80,7 +80,6 @@ def collate_fn(batch, pad_token_id: int):
         labels[i, : len(b["labels"])] = torch.tensor(b["labels"], dtype=torch.long)
 
     return {"input_features": input_features, "labels": labels}
-
 
 def benchmark_one_step(model, loader, device, steps: int = 1) -> float:
     import torch
@@ -99,7 +98,6 @@ def benchmark_one_step(model, loader, device, steps: int = 1) -> float:
             torch.mps.synchronize()
         times.append(time.time() - start)
     return sum(times) / len(times)
-
 
 def train(args) -> None:
     import torch
@@ -122,6 +120,7 @@ def train(args) -> None:
     train_path = os.path.join(cfg["data"]["processed_dir"], f"train_{tag}.jsonl")
     val_path = os.path.join(cfg["data"]["processed_dir"], f"val_{tag}.jsonl")
 
+    processor.tokenizer.set_prefix_tokens(language=cfg["model"]["language"], task=cfg["model"]["task"])
     train_ds = TaggedSpeechDataset(train_path, processor)
     val_ds = TaggedSpeechDataset(val_path, processor)
     if args.limit_train:
@@ -134,15 +133,15 @@ def train(args) -> None:
         train_ds,
         batch_size=cfg["training"]["batch_size"],
         shuffle=True,
-        collate_fn=lambda b: collate_fn(b, pad_id),
+        collate_fn=lambda b: collate_fn(b, pad_id, model.config.decoder_start_token_id),
     )
     val_loader = DataLoader(
         val_ds,
         batch_size=cfg["training"]["eval_batch_size"],
         shuffle=False,
-        collate_fn=lambda b: collate_fn(b, pad_id),
+        collate_fn=lambda b: collate_fn(b, pad_id, model.config.decoder_start_token_id),
     )
-    
+
     step_seconds = benchmark_one_step(model, train_loader, device, steps=cfg["training"]["benchmark_steps"])
     steps_per_epoch = max(1, len(train_ds) // cfg["training"]["batch_size"])
     epoch_hours = step_seconds * steps_per_epoch / 3600
@@ -209,7 +208,6 @@ def train(args) -> None:
             processor.save_pretrained(cfg["paths"]["lora_adapter_dir"])
             print(f"New best checkpoint (score={score:.4f}) saved to {cfg['paths']['lora_adapter_dir']}")
 
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="config.yaml")
@@ -229,7 +227,6 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=None, help="override config.yaml training.num_epochs")
     args = parser.parse_args()
     train(args)
-
 
 if __name__ == "__main__":
     main()
