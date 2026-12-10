@@ -49,18 +49,29 @@ Open http://localhost:7860. The first start downloads `openai/whisper-small`
 
 ## Results
 
-1,644 test clips, plus 300 clean clips where any tag is a false positive.
+Test split: 1,644 clips, plus 300 clean LibriSpeech clips where any tag is a
+false positive. "Neutral" counts as no tag. Thresholds were tuned on validation
+data, never on test data.
 
-| | Layer 1 (t=0.3) | Layer 1+2 (t=0.25) | Layer 1+2 (t=0.95) |
+| | Original Layer 1 | **Retrained Layer 1** | Original Layer 1+2 |
 |---|---:|---:|---:|
-| Mean F1, five common tags | 0.66 | 0.61 | 0.13 |
-| Clean clips wrongly tagged (target below 5%) | 100% | 100% | 3.3% |
+| Mean F1, five common tags | 0.66 | **0.68** | 0.60 |
+| Clean clips wrongly tagged (target below 5%) | 42% | **2.3%** | 87% |
+| Word error rate (base Whisper: 27.1%) | 21.5% | **20.4%** | 34.3% |
 
-Word error rate: base Whisper 27.1%, Layer 1 21.5%. Details are in `results/`.
+The retrain removed "neutral" tags from the training text and added 3,000
+clean-speech clips with no tags. Per-tag scores are in
+`results/v2_comparison.md`. COUGH got worse (0.51 to 0.31, 29 test examples).
+
+The false-tag figure comes from read audiobook speech, the same kind of audio as
+the added clips, so expect more false tags on a live microphone.
+
+The demo uses the retrained model for Layer 1. Its Layer 1+2 column keeps the
+original encoder, which the classifier was trained on.
 
 ## Limitations
 
-- No setting gives both useful tagging and under 5% false tags.
+- Layer 1+2 has not been retrained and still tags most clean speech.
 - No training data for sigh, pause, flat, cry, gasp or throat clear.
 - The encoder was partly trained, although the design called for it to be frozen.
 - The train/test split is by clip, not by speaker.

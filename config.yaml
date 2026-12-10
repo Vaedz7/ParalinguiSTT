@@ -57,4 +57,5 @@ paths:
   results_dir: "results"
   checkpoints_dir: "checkpoints"
   lora_adapter_dir: "checkpoints/lora_adapter"
+  demo_adapter_dir: "checkpoints/v2/lora_adapter"
   classifier_head_dir: "checkpoints/classifier_head"

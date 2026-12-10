@@ -15,3 +15,6 @@ results/qualitative.md
 checkpoints/*
 !checkpoints/lora_adapter/
 !checkpoints/classifier_head/
+!checkpoints/v2/
+checkpoints/v2/*
+!checkpoints/v2/lora_adapter/

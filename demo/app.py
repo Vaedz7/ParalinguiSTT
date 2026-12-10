@@ -11,7 +11,7 @@ import numpy as np
 import yaml
 
 EXAMPLES_DIR = Path(__file__).parent / "examples"
-DEFAULT_L1_THRESHOLD = 0.5
+DEFAULT_L1_THRESHOLD = 0.4
 DEFAULT_L2_THRESHOLD = 0.7
 
 def load_config(path: str | None = None) -> dict:
@@ -37,6 +37,7 @@ def build_infer_fn(cfg: dict):
     import torch
 
     from eval.run_full_eval import Models
+    from model.tokenizer_setup import setup_tokenizer_and_model
     from merge.align_and_merge import (
         WordTimestamp,
         classifier_probabilities,
@@ -46,7 +47,16 @@ def build_infer_fn(cfg: dict):
     from model.inference import gate_tokens, generate_with_scores, reconstruct_tag_confidences, strip_tags
     from postprocess.textualize import textualize
 
-    models = Models(cfg)
+    paths = cfg["paths"]
+    layer1_dir = paths.get("demo_adapter_dir", paths["lora_adapter_dir"])
+    models = Models({**cfg, "paths": {**paths, "lora_adapter_dir": layer1_dir}})
+    head_encoder = models.model.get_encoder()
+    if layer1_dir != paths["lora_adapter_dir"]:
+        from peft import PeftModel
+
+        _, plain = setup_tokenizer_and_model(cfg["model"]["base_model"])
+        original = PeftModel.from_pretrained(plain, paths["lora_adapter_dir"])
+        head_encoder = original.get_encoder().to(models.device).eval()
     lock = threading.Lock()
 
     def infer_fn(audio, l1_threshold, l2_threshold, neutral_is_no_tag):
@@ -66,7 +76,7 @@ def build_infer_fn(cfg: dict):
             tokens = [] if ids is None else reconstruct_tag_confidences(models.processor.tokenizer, ids, probs)
 
             features = models.processor.feature_extractor(wav, sampling_rate=16000, return_tensors="pt")
-            hidden = models.model.get_encoder()(features.input_features.to(models.device)).last_hidden_state[0]
+            hidden = head_encoder(features.input_features.to(models.device)).last_hidden_state[0]
             nonverbal, emotion = classifier_probabilities(models.head, hidden, models.window)
 
         layer1 = gate_tokens(tokens, l1_threshold)
